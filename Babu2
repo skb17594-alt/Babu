@@ -738,4 +738,4 @@ if finalSell
 alertcondition(finalBuy, title="BUY SIGNAL", message="BUY Signal! Check chart for Entry, Target and SL.")
 alertcondition(finalSell, title="SELL SIGNAL", message="SELL Signal! Check chart for Entry, Target and SL.")
 alertcondition(targetHit, title="TARGET HIT", message="Target Hit!")
-alertcondition(stopHit, title="STOP LOSS HIT", message="Stop Loss Hit!")
+alertcondition(stopHit, title="STOP LOSS HIT", message="Stop Loss Hit!") babu
