@@ -1,0 +1,741 @@
+//@version=6
+indicator("SMC + Technical PRO (BUY/SELL)", overlay=true, max_boxes_count=30, max_labels_count=300, max_lines_count=100)
+
+//==================================================
+// 1. SETTINGS
+//==================================================
+only5m      = input.bool(true, "Only 5 Min Timeframe")
+swingLen    = input.int(5, "SMC Swing Length", minval=2//@version=6
+indicator("SMC + Technical PRO (BUY/SELL)", overlay=true, max_boxes_count=30, max_labels_count=300, max_lines_count=100)
+
+//==================================================
+// 1. SETTINGS
+//==================================================
+only5m      = input.bool(true, "Only 5 Min Timeframe")
+swingLen    = input.int(5, "SMC Swing Length", minval=2)
+obLookback  = input.int(15, "Order Block Lookback", minval=2)
+
+emaFastLen  = input.int(20, "Fast EMA", minval=1)
+emaSlowLen  = input.int(50, "Slow EMA", minval=1)
+rsiLen      = input.int(14, "RSI Length", minval=1)
+adxLen      = input.int(14, "ADX DI Length", minval=1)
+adxSmooth   = input.int(14, "ADX Smoothing", minval=1)
+adxMin      = input.float(20.0, "Minimum ADX", minval=1)
+
+useVolFilt  = input.bool(true, "Use Volume Filter (Vol >= Avg)")
+volLen      = input.int(20, "Volume Average Length", minval=1)
+
+useAdaptATR = input.bool(true, "Use Adaptive ATR (Auto for Option/Spot)")
+minATR      = input.float(25.0, "Fixed Min ATR (If Adaptive OFF)", minval=0)
+
+targetPts   = input.float(25.0, "Target Points", minval=1)
+stopPts     = input.float(15.0, "Stop Loss Points", minval=1)
+
+showEMAs    = input.bool(true, "Show EMA 20 / 50 Lines")
+showZones   = input.bool(false, "Show OB / FVG Zones")
+
+//==================================================
+// 2. TIMEFRAME CHECK
+//==================================================
+tfOK = only5m ? (timeframe.isminutes and timeframe.multiplier == 5) : true
+
+//==================================================
+// 3. TECHNICAL INDICATORS (EMA + RSI + ADX + ATR + VOL)
+//==================================================
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+rsiVal  = ta.rsi(close, rsiLen)
+[plusDI, minusDI, adxVal] = ta.dmi(adxLen, adxSmooth)
+
+atrVal    = ta.atr(14)
+atrAvg    = ta.sma(atrVal, 20)
+atrOK     = useAdaptATR ? (atrVal >= atrAvg * 0.9) : (atrVal >= minATR)
+
+volAvg    = ta.sma(volume, volLen)
+volOK     = useVolFilt ? (not na(volume) and volume >= volAvg) : true
+
+plot(showEMAs ? emaFast : na, "EMA Fast", color=color.lime, linewidth=2)
+plot(showEMAs ? emaSlow : na, "EMA Slow", color=color.orange, linewidth=2)
+
+//==================================================
+// 4. SMC MARKET STRUCTURE (INTERNAL LOGIC)
+//==================================================
+ph = ta.pivothigh(high, swingLen, swingLen)
+pl = ta.pivotlow(low, swingLen, swingLen)
+
+var float swingHigh   = na
+var float swingLow    = na
+var int   marketTrend = 0
+
+if not na(ph)
+    swingHigh := ph
+if not na(pl)
+    swingLow := pl
+
+crossUp   = ta.crossover(close, swingHigh)
+crossDown = ta.crossunder(close, swingLow)
+
+bullBreak = barstate.isconfirmed and not na(swingHigh) and crossUp
+bearBreak = barstate.isconfirmed and not na(swingLow) and crossDown
+
+//==================================================
+// 5. ZONE STORAGE (ORDER BLOCK + FVG)
+//==================================================
+var float bullOBTop    = na
+var float bullOBBottom = na
+var int   bullOBBar    = na
+
+var float bearOBTop    = na
+var float bearOBBottom = na
+var int   bearOBBar    = na
+
+var float bullFVGTop    = na
+var float bullFVGBottom = na
+var int   bullFVGBar    = na
+
+var float bearFVGTop    = na
+var float bearFVGBottom = na
+var int   bearFVGBar    = na
+
+var box bullOBBox  = na
+var box bearOBBox  = na
+var box bullFVGBox = na
+var box bearFVGBox = na
+
+//==================================================
+// 6. NEW ORDER BLOCK ON STRUCTURE BREAK
+//==================================================
+if bullBreak
+    marketTrend   := 1
+    bearOBTop     := na
+    bearOBBottom  := na
+    bearOBBar     := na
+    bearFVGTop    := na
+    bearFVGBottom := na
+    bearFVGBar    := na
+
+    if not na(bearOBBox)
+        box.delete(bearOBBox)
+        bearOBBox := na
+    if not na(bearFVGBox)
+        box.delete(bearFVGBox)
+        bearFVGBox := na
+
+    float foundTop    = na
+    float foundBottom = na
+    int   foundOffset = na
+
+    for i = 1 to obLookback
+        if na(foundOffset) and close[i] < open[i]
+            foundTop    := high[i]
+            foundBottom := low[i]
+            foundOffset := i
+
+    if not na(foundOffset)
+        bullOBTop    := foundTop
+        bullOBBottom := foundBottom
+        bullOBBar    := bar_index
+
+        if not na(bullOBBox)
+            box.delete(bullOBBox)
+        if showZones
+            bullOBBox := box.new(left=bar_index - foundOffset, top=bullOBTop, right=bar_index + 1, bottom=bullOBBottom, extend=extend.right, bgcolor=color.new(color.green, 88), border_color=color.green)
+
+if bearBreak
+    marketTrend   := -1
+    bullOBTop     := na
+    bullOBBottom  := na
+    bullOBBar     := na
+    bullFVGTop    := na
+    bullFVGBottom := na
+    bullFVGBar    := na
+
+    if not na(bullOBBox)
+        box.delete(bullOBBox)
+        bullOBBox := na
+    if not na(bullFVGBox)
+        box.delete(bullFVGBox)
+        bullFVGBox := na
+
+    float foundTop    = na
+    float foundBottom = na
+    int   foundOffset = na
+
+    for i = 1 to obLookback
+        if na(foundOffset) and close[i] > open[i]
+            foundTop    := high[i]
+            foundBottom := low[i]
+            foundOffset := i
+
+    if not na(foundOffset)
+        bearOBTop    := foundTop
+        bearOBBottom := foundBottom
+        bearOBBar    := bar_index
+
+        if not na(bearOBBox)
+            box.delete(bearOBBox)
+        if showZones
+            bearOBBox := box.new(left=bar_index - foundOffset, top=bearOBTop, right=bar_index + 1, bottom=bearOBBottom, extend=extend.right, bgcolor=color.new(color.red, 88), border_color=color.red)
+
+//==================================================
+// 7. FAIR VALUE GAP (FVG)
+//==================================================
+bullFVG = barstate.isconfirmed and bar_index >= 2 and low > high[2]
+bearFVG = barstate.isconfirmed and bar_index >= 2 and high < low[2]
+
+if bullFVG
+    bullFVGTop    := low
+    bullFVGBottom := high[2]
+    bullFVGBar    := bar_index
+
+    if not na(bullFVGBox)
+        box.delete(bullFVGBox)
+    if showZones
+        bullFVGBox := box.new(left=bar_index - 2, top=bullFVGTop, right=bar_index + 1, bottom=bullFVGBottom, extend=extend.right, bgcolor=color.new(color.aqua, 88), border_color=color.aqua)
+
+if bearFVG
+    bearFVGTop    := low[2]
+    bearFVGBottom := high
+    bearFVGBar    := bar_index
+
+    if not na(bearFVGBox)
+        box.delete(bearFVGBox)
+    if showZones
+        bearFVGBox := box.new(left=bar_index - 2, top=bearFVGTop, right=bar_index + 1, bottom=bearFVGBottom, extend=extend.right, bgcolor=color.new(color.orange, 88), border_color=color.orange)
+
+//==================================================
+// 8. SETUP INVALIDATION (CHECKED BEFORE RETEST)
+//==================================================
+if not na(bullOBBottom) and close < bullOBBottom
+    bullOBTop    := na
+    bullOBBottom := na
+    bullOBBar    := na
+    if not na(bullOBBox)
+        box.delete(bullOBBox)
+        bullOBBox := na
+
+if not na(bearOBTop) and close > bearOBTop
+    bearOBTop    := na
+    bearOBBottom := na
+    bearOBBar    := na
+    if not na(bearOBBox)
+        box.delete(bearOBBox)
+        bearOBBox := na
+
+if not na(bullFVGBottom) and low <= bullFVGBottom
+    bullFVGTop    := na
+    bullFVGBottom := na
+    bullFVGBar    := na
+    if not na(bullFVGBox)
+        box.delete(bullFVGBox)
+        bullFVGBox := na
+
+if not na(bearFVGTop) and high >= bearFVGTop
+    bearFVGTop    := na
+    bearFVGBottom := na
+    bearFVGBar    := na
+    if not na(bearFVGBox)
+        box.delete(bearFVGBox)
+        bearFVGBox := na
+
+//==================================================
+// 9. ZONE RETEST CHECK
+//==================================================
+bullOBTouch  = not na(bullOBBar) and bar_index > bullOBBar and low <= bullOBTop and high >= bullOBBottom
+bearOBTouch  = not na(bearOBBar) and bar_index > bearOBBar and high >= bearOBBottom and low <= bearOBTop
+
+bullFVGTouch = not na(bullFVGBar) and bar_index > bullFVGBar and low <= bullFVGTop and high >= bullFVGBottom
+bearFVGTouch = not na(bearFVGBar) and bar_index > bearFVGBar and high >= bearFVGBottom and low <= bearFVGTop
+
+bullZoneTouch = bullOBTouch or bullFVGTouch
+bearZoneTouch = bearOBTouch or bearFVGTouch
+
+//==================================================
+// 10. SIGNAL CONDITIONS (SMC + EMA + RSI + ADX + TA)
+//==================================================
+buyCondition = tfOK and barstate.isconfirmed and marketTrend == 1 and bullZoneTouch and close > open and close > emaFast and emaFast > emaSlow and rsiVal > 50 and rsiVal < 72 and adxVal >= adxMin and plusDI > minusDI and atrOK and volOK
+
+sellCondition = tfOK and barstate.isconfirmed and marketTrend == -1 and bearZoneTouch and close < open and close < emaFast and emaFast < emaSlow and rsiVal < 50 and rsiVal > 28 and adxVal >= adxMin and minusDI > plusDI and atrOK and volOK
+
+//==================================================
+// 11. ONE SIGNAL PER STRUCTURE BREAK
+//==================================================
+var bool bullSetupUsed = false
+var bool bearSetupUsed = false
+
+if bullBreak
+    bullSetupUsed := false
+if bearBreak
+    bearSetupUsed := false
+
+//==================================================
+// 12. TRADE MANAGEMENT (TARGET & STOP LOSS)
+//==================================================
+var int   tradeDir    = 0
+var float entryPrice  = na
+var float targetPrice = na
+var float stopPrice   = na
+var int   entryBar    = na
+
+var line entryLine  = na
+var line targetLine = na
+var line stopLine   = na
+
+bool targetHit  = false
+bool stopHit    = false
+bool justExited = false
+
+if tradeDir != 0 and bar_index > entryBar
+    if tradeDir == 1
+        if low <= stopPrice
+            stopHit := true
+        else if high >= targetPrice
+            targetHit := true
+
+    if tradeDir == -1
+        if high >= stopPrice
+            stopHit := true
+        else if low <= targetPrice
+            targetHit := true
+
+    if targetHit or stopHit
+        if not na(entryLine)
+            line.set_extend(entryLine, extend.none)
+            line.set_x2(entryLine, bar_index)
+        if not na(targetLine)
+            line.set_extend(targetLine, extend.none)
+            line.set_x2(targetLine, bar_index)
+        if not na(stopLine)
+            line.set_extend(stopLine, extend.none)
+            line.set_x2(stopLine, bar_index)
+
+        exitText  = stopHit ? "SL HIT" : "TARGET HIT"
+        exitColor = stopHit ? color.red : color.green
+        exitY     = tradeDir == 1 ? (stopHit ? stopPrice : targetPrice) : (stopHit ? stopPrice : targetPrice)
+
+        label.new(bar_index, exitY, exitText, style=label.style_label_left, color=exitColor, textcolor=color.white, size=size.small)
+
+        tradeDir   := 0
+        justExited := true
+
+//==================================================
+// 13. FINAL CLEAN BUY / SELL SIGNALS
+//==================================================
+finalBuy  = buyCondition and not bullSetupUsed and tradeDir == 0 and not justExited
+finalSell = sellCondition and not bearSetupUsed and tradeDir == 0 and not justExited
+
+if finalBuy
+    bullSetupUsed := true
+    tradeDir      := 1
+    entryPrice    := close
+    targetPrice   := entryPrice + targetPts
+    stopPrice     := entryPrice - stopPts
+    entryBar      := bar_index
+
+    if not na(entryLine)
+        line.delete(entryLine)
+    if not na(targetLine)
+        line.delete(targetLine)
+    if not na(stopLine)
+        line.delete(stopLine)
+
+    entryLine  := line.new(bar_index, entryPrice, bar_index + 1, entryPrice, extend=extend.right, color=color.blue, width=2)
+    targetLine := line.new(bar_index, targetPrice, bar_index + 1, targetPrice, extend=extend.right, color=color.green, width=2)
+    stopLine   := line.new(bar_index, stopPrice, bar_index + 1, stopPrice, extend=extend.right, color=color.red, width=2)
+
+    buyTxt = "BUY\nEntry: " + str.tostring(entryPrice, format.mintick) + "\nTarget: " + str.tostring(targetPrice, format.mintick) + "\nSL: " + str.tostring(stopPrice, format.mintick)
+    label.new(bar_index, low, buyTxt, style=label.style_label_up, color=color.green, textcolor=color.white, size=size.normal)
+
+if finalSell
+    bearSetupUsed := true
+    tradeDir      := -1
+    entryPrice    := close
+    targetPrice   := entryPrice - targetPts
+    stopPrice     := entryPrice + stopPts
+    entryBar      := bar_index
+
+    if not na(entryLine)
+        line.delete(entryLine)
+    if not na(targetLine)
+        line.delete(targetLine)
+    if not na(stopLine)
+        line.delete(stopLine)
+
+    entryLine  := line.new(bar_index, entryPrice, bar_index + 1, entryPrice, extend=extend.right, color=color.blue, width=2)
+    targetLine := line.new(bar_index, targetPrice, bar_index + 1, targetPrice, extend=extend.right, color=color.green, width=2)
+    stopLine   := line.new(bar_index, stopPrice, bar_index + 1, stopPrice, extend=extend.right, color=color.red, width=2)
+
+    sellTxt = "SELL\nEntry: " + str.tostring(entryPrice, format.mintick) + "\nTarget: " + str.tostring(targetPrice, format.mintick) + "\nSL: " + str.tostring(stopPrice, format.mintick)
+    label.new(bar_index, high, sellTxt, style=label.style_label_down, color=color.red, textcolor=color.white, size=size.normal)
+
+//==================================================
+// 14. ALERTS
+//==================================================
+alertcondition(finalBuy, title="BUY SIGNAL", message="BUY Signal! Check chart for Entry, Target and SL.")
+alertcondition(finalSell, title="SELL SIGNAL", message="SELL Signal! Check chart for Entry, Target and SL.")
+alertcondition(targetHit, title="TARGET HIT", message="Target Hit!")
+alertcondition(stopHit, title="STOP LOSS HIT", message="Stop Loss Hit!")
+
+)
+obLookback  = input.int(15, "Order Block Lookback", minval=2)
+
+emaFastLen  = input.int(20, "Fast EMA", minval=1)
+emaSlowLen  = input.int(50, "Slow EMA", minval=1)
+rsiLen      = input.int(14, "RSI Length", minval=1)
+adxLen      = input.int(14, "ADX DI Length", minval=1)
+adxSmooth   = input.int(14, "ADX Smoothing", minval=1)
+adxMin      = input.float(20.0, "Minimum ADX", minval=1)
+
+useVolFilt  = input.bool(true, "Use Volume Filter (Vol >= Avg)")
+volLen      = input.int(20, "Volume Average Length", minval=1)
+
+useAdaptATR = input.bool(true, "Use Adaptive ATR (Auto for Option/Spot)")
+minATR      = input.float(25.0, "Fixed Min ATR (If Adaptive OFF)", minval=0)
+
+targetPts   = input.float(25.0, "Target Points", minval=1)
+stopPts     = input.float(15.0, "Stop Loss Points", minval=1)
+
+showEMAs    = input.bool(true, "Show EMA 20 / 50 Lines")
+showZones   = input.bool(false, "Show OB / FVG Zones")
+
+//==================================================
+// 2. TIMEFRAME CHECK
+//==================================================
+tfOK = only5m ? (timeframe.isminutes and timeframe.multiplier == 5) : true
+
+//==================================================
+// 3. TECHNICAL INDICATORS (EMA + RSI + ADX + ATR + VOL)
+//==================================================
+emaFast = ta.ema(close, emaFastLen)
+emaSlow = ta.ema(close, emaSlowLen)
+rsiVal  = ta.rsi(close, rsiLen)
+[plusDI, minusDI, adxVal] = ta.dmi(adxLen, adxSmooth)
+
+atrVal    = ta.atr(14)
+atrAvg    = ta.sma(atrVal, 20)
+atrOK     = useAdaptATR ? (atrVal >= atrAvg * 0.9) : (atrVal >= minATR)
+
+volAvg    = ta.sma(volume, volLen)
+volOK     = useVolFilt ? (not na(volume) and volume >= volAvg) : true
+
+plot(showEMAs ? emaFast : na, "EMA Fast", color=color.lime, linewidth=2)
+plot(showEMAs ? emaSlow : na, "EMA Slow", color=color.orange, linewidth=2)
+
+//==================================================
+// 4. SMC MARKET STRUCTURE (INTERNAL LOGIC)
+//==================================================
+ph = ta.pivothigh(high, swingLen, swingLen)
+pl = ta.pivotlow(low, swingLen, swingLen)
+
+var float swingHigh   = na
+var float swingLow    = na
+var int   marketTrend = 0
+
+if not na(ph)
+    swingHigh := ph
+if not na(pl)
+    swingLow := pl
+
+crossUp   = ta.crossover(close, swingHigh)
+crossDown = ta.crossunder(close, swingLow)
+
+bullBreak = barstate.isconfirmed and not na(swingHigh) and crossUp
+bearBreak = barstate.isconfirmed and not na(swingLow) and crossDown
+
+//==================================================
+// 5. ZONE STORAGE (ORDER BLOCK + FVG)
+//==================================================
+var float bullOBTop    = na
+var float bullOBBottom = na
+var int   bullOBBar    = na
+
+var float bearOBTop    = na
+var float bearOBBottom = na
+var int   bearOBBar    = na
+
+var float bullFVGTop    = na
+var float bullFVGBottom = na
+var int   bullFVGBar    = na
+
+var float bearFVGTop    = na
+var float bearFVGBottom = na
+var int   bearFVGBar    = na
+
+var box bullOBBox  = na
+var box bearOBBox  = na
+var box bullFVGBox = na
+var box bearFVGBox = na
+
+//==================================================
+// 6. NEW ORDER BLOCK ON STRUCTURE BREAK
+//==================================================
+if bullBreak
+    marketTrend   := 1
+    bearOBTop     := na
+    bearOBBottom  := na
+    bearOBBar     := na
+    bearFVGTop    := na
+    bearFVGBottom := na
+    bearFVGBar    := na
+
+    if not na(bearOBBox)
+        box.delete(bearOBBox)
+        bearOBBox := na
+    if not na(bearFVGBox)
+        box.delete(bearFVGBox)
+        bearFVGBox := na
+
+    float foundTop    = na
+    float foundBottom = na
+    int   foundOffset = na
+
+    for i = 1 to obLookback
+        if na(foundOffset) and close[i] < open[i]
+            foundTop    := high[i]
+            foundBottom := low[i]
+            foundOffset := i
+
+    if not na(foundOffset)
+        bullOBTop    := foundTop
+        bullOBBottom := foundBottom
+        bullOBBar    := bar_index
+
+        if not na(bullOBBox)
+            box.delete(bullOBBox)
+        if showZones
+            bullOBBox := box.new(left=bar_index - foundOffset, top=bullOBTop, right=bar_index + 1, bottom=bullOBBottom, extend=extend.right, bgcolor=color.new(color.green, 88), border_color=color.green)
+
+if bearBreak
+    marketTrend   := -1
+    bullOBTop     := na
+    bullOBBottom  := na
+    bullOBBar     := na
+    bullFVGTop    := na
+    bullFVGBottom := na
+    bullFVGBar    := na
+
+    if not na(bullOBBox)
+        box.delete(bullOBBox)
+        bullOBBox := na
+    if not na(bullFVGBox)
+        box.delete(bullFVGBox)
+        bullFVGBox := na
+
+    float foundTop    = na
+    float foundBottom = na
+    int   foundOffset = na
+
+    for i = 1 to obLookback
+        if na(foundOffset) and close[i] > open[i]
+            foundTop    := high[i]
+            foundBottom := low[i]
+            foundOffset := i
+
+    if not na(foundOffset)
+        bearOBTop    := foundTop
+        bearOBBottom := foundBottom
+        bearOBBar    := bar_index
+
+        if not na(bearOBBox)
+            box.delete(bearOBBox)
+        if showZones
+            bearOBBox := box.new(left=bar_index - foundOffset, top=bearOBTop, right=bar_index + 1, bottom=bearOBBottom, extend=extend.right, bgcolor=color.new(color.red, 88), border_color=color.red)
+
+//==================================================
+// 7. FAIR VALUE GAP (FVG)
+//==================================================
+bullFVG = barstate.isconfirmed and bar_index >= 2 and low > high[2]
+bearFVG = barstate.isconfirmed and bar_index >= 2 and high < low[2]
+
+if bullFVG
+    bullFVGTop    := low
+    bullFVGBottom := high[2]
+    bullFVGBar    := bar_index
+
+    if not na(bullFVGBox)
+        box.delete(bullFVGBox)
+    if showZones
+        bullFVGBox := box.new(left=bar_index - 2, top=bullFVGTop, right=bar_index + 1, bottom=bullFVGBottom, extend=extend.right, bgcolor=color.new(color.aqua, 88), border_color=color.aqua)
+
+if bearFVG
+    bearFVGTop    := low[2]
+    bearFVGBottom := high
+    bearFVGBar    := bar_index
+
+    if not na(bearFVGBox)
+        box.delete(bearFVGBox)
+    if showZones
+        bearFVGBox := box.new(left=bar_index - 2, top=bearFVGTop, right=bar_index + 1, bottom=bearFVGBottom, extend=extend.right, bgcolor=color.new(color.orange, 88), border_color=color.orange)
+
+//==================================================
+// 8. SETUP INVALIDATION (CHECKED BEFORE RETEST)
+//==================================================
+if not na(bullOBBottom) and close < bullOBBottom
+    bullOBTop    := na
+    bullOBBottom := na
+    bullOBBar    := na
+    if not na(bullOBBox)
+        box.delete(bullOBBox)
+        bullOBBox := na
+
+if not na(bearOBTop) and close > bearOBTop
+    bearOBTop    := na
+    bearOBBottom := na
+    bearOBBar    := na
+    if not na(bearOBBox)
+        box.delete(bearOBBox)
+        bearOBBox := na
+
+if not na(bullFVGBottom) and low <= bullFVGBottom
+    bullFVGTop    := na
+    bullFVGBottom := na
+    bullFVGBar    := na
+    if not na(bullFVGBox)
+        box.delete(bullFVGBox)
+        bullFVGBox := na
+
+if not na(bearFVGTop) and high >= bearFVGTop
+    bearFVGTop    := na
+    bearFVGBottom := na
+    bearFVGBar    := na
+    if not na(bearFVGBox)
+        box.delete(bearFVGBox)
+        bearFVGBox := na
+
+//==================================================
+// 9. ZONE RETEST CHECK
+//==================================================
+bullOBTouch  = not na(bullOBBar) and bar_index > bullOBBar and low <= bullOBTop and high >= bullOBBottom
+bearOBTouch  = not na(bearOBBar) and bar_index > bearOBBar and high >= bearOBBottom and low <= bearOBTop
+
+bullFVGTouch = not na(bullFVGBar) and bar_index > bullFVGBar and low <= bullFVGTop and high >= bullFVGBottom
+bearFVGTouch = not na(bearFVGBar) and bar_index > bearFVGBar and high >= bearFVGBottom and low <= bearFVGTop
+
+bullZoneTouch = bullOBTouch or bullFVGTouch
+bearZoneTouch = bearOBTouch or bearFVGTouch
+
+//==================================================
+// 10. SIGNAL CONDITIONS (SMC + EMA + RSI + ADX + TA)
+//==================================================
+buyCondition = tfOK and barstate.isconfirmed and marketTrend == 1 and bullZoneTouch and close > open and close > emaFast and emaFast > emaSlow and rsiVal > 50 and rsiVal < 72 and adxVal >= adxMin and plusDI > minusDI and atrOK and volOK
+
+sellCondition = tfOK and barstate.isconfirmed and marketTrend == -1 and bearZoneTouch and close < open and close < emaFast and emaFast < emaSlow and rsiVal < 50 and rsiVal > 28 and adxVal >= adxMin and minusDI > plusDI and atrOK and volOK
+
+//==================================================
+// 11. ONE SIGNAL PER STRUCTURE BREAK
+//==================================================
+var bool bullSetupUsed = false
+var bool bearSetupUsed = false
+
+if bullBreak
+    bullSetupUsed := false
+if bearBreak
+    bearSetupUsed := false
+
+//==================================================
+// 12. TRADE MANAGEMENT (TARGET & STOP LOSS)
+//==================================================
+var int   tradeDir    = 0
+var float entryPrice  = na
+var float targetPrice = na
+var float stopPrice   = na
+var int   entryBar    = na
+
+var line entryLine  = na
+var line targetLine = na
+var line stopLine   = na
+
+bool targetHit  = false
+bool stopHit    = false
+bool justExited = false
+
+if tradeDir != 0 and bar_index > entryBar
+    if tradeDir == 1
+        if low <= stopPrice
+            stopHit := true
+        else if high >= targetPrice
+            targetHit := true
+
+    if tradeDir == -1
+        if high >= stopPrice
+            stopHit := true
+        else if low <= targetPrice
+            targetHit := true
+
+    if targetHit or stopHit
+        if not na(entryLine)
+            line.set_extend(entryLine, extend.none)
+            line.set_x2(entryLine, bar_index)
+        if not na(targetLine)
+            line.set_extend(targetLine, extend.none)
+            line.set_x2(targetLine, bar_index)
+        if not na(stopLine)
+            line.set_extend(stopLine, extend.none)
+            line.set_x2(stopLine, bar_index)
+
+        exitText  = stopHit ? "SL HIT" : "TARGET HIT"
+        exitColor = stopHit ? color.red : color.green
+        exitY     = tradeDir == 1 ? (stopHit ? stopPrice : targetPrice) : (stopHit ? stopPrice : targetPrice)
+
+        label.new(bar_index, exitY, exitText, style=label.style_label_left, color=exitColor, textcolor=color.white, size=size.small)
+
+        tradeDir   := 0
+        justExited := true
+
+//==================================================
+// 13. FINAL CLEAN BUY / SELL SIGNALS
+//==================================================
+finalBuy  = buyCondition and not bullSetupUsed and tradeDir == 0 and not justExited
+finalSell = sellCondition and not bearSetupUsed and tradeDir == 0 and not justExited
+
+if finalBuy
+    bullSetupUsed := true
+    tradeDir      := 1
+    entryPrice    := close
+    targetPrice   := entryPrice + targetPts
+    stopPrice     := entryPrice - stopPts
+    entryBar      := bar_index
+
+    if not na(entryLine)
+        line.delete(entryLine)
+    if not na(targetLine)
+        line.delete(targetLine)
+    if not na(stopLine)
+        line.delete(stopLine)
+
+    entryLine  := line.new(bar_index, entryPrice, bar_index + 1, entryPrice, extend=extend.right, color=color.blue, width=2)
+    targetLine := line.new(bar_index, targetPrice, bar_index + 1, targetPrice, extend=extend.right, color=color.green, width=2)
+    stopLine   := line.new(bar_index, stopPrice, bar_index + 1, stopPrice, extend=extend.right, color=color.red, width=2)
+
+    buyTxt = "BUY\nEntry: " + str.tostring(entryPrice, format.mintick) + "\nTarget: " + str.tostring(targetPrice, format.mintick) + "\nSL: " + str.tostring(stopPrice, format.mintick)
+    label.new(bar_index, low, buyTxt, style=label.style_label_up, color=color.green, textcolor=color.white, size=size.normal)
+
+if finalSell
+    bearSetupUsed := true
+    tradeDir      := -1
+    entryPrice    := close
+    targetPrice   := entryPrice - targetPts
+    stopPrice     := entryPrice + stopPts
+    entryBar      := bar_index
+
+    if not na(entryLine)
+        line.delete(entryLine)
+    if not na(targetLine)
+        line.delete(targetLine)
+    if not na(stopLine)
+        line.delete(stopLine)
+
+    entryLine  := line.new(bar_index, entryPrice, bar_index + 1, entryPrice, extend=extend.right, color=color.blue, width=2)
+    targetLine := line.new(bar_index, targetPrice, bar_index + 1, targetPrice, extend=extend.right, color=color.green, width=2)
+    stopLine   := line.new(bar_index, stopPrice, bar_index + 1, stopPrice, extend=extend.right, color=color.red, width=2)
+
+    sellTxt = "SELL\nEntry: " + str.tostring(entryPrice, format.mintick) + "\nTarget: " + str.tostring(targetPrice, format.mintick) + "\nSL: " + str.tostring(stopPrice, format.mintick)
+    label.new(bar_index, high, sellTxt, style=label.style_label_down, color=color.red, textcolor=color.white, size=size.normal)
+
+//==================================================
+// 14. ALERTS
+//==================================================
+alertcondition(finalBuy, title="BUY SIGNAL", message="BUY Signal! Check chart for Entry, Target and SL.")
+alertcondition(finalSell, title="SELL SIGNAL", message="SELL Signal! Check chart for Entry, Target and SL.")
+alertcondition(targetHit, title="TARGET HIT", message="Target Hit!")
+alertcondition(stopHit, title="STOP LOSS HIT", message="Stop Loss Hit!")
